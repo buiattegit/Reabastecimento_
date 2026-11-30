@@ -1,0 +1,2 @@
+CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, sku TEXT NOT NULL, origin TEXT NOT NULL, destination TEXT NOT NULL, lot TEXT, manufacture TEXT, available REAL NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, conferente TEXT, started_at TEXT, completed_address TEXT, completed_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS tasks_open_sku ON tasks(sku) WHERE status IN ('Pendente','Em andamento');

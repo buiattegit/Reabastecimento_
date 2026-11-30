@@ -98,6 +98,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === '/api/tasks') return taskRoute(request, env);
     if (url.pathname !== '/api/config') {
       return env.ASSETS.fetch(request);
     }
@@ -276,3 +277,26 @@ export default {
     }
   }
 };
+
+async function taskRoute(request,env){
+ if(!editorAuthorized(request,env))return reply({error:'Rede não autorizada para tarefas.'},403);
+ if(!env.TASKS_DB)return reply({error:'Banco TASKS_DB não configurado.'},503);
+ const db=env.TASKS_DB;
+ try{
+ if(request.method==='GET'){const r=await db.prepare("SELECT * FROM tasks WHERE status != 'Concluída' OR datetime(completed_at) >= datetime('now','-15 days') ORDER BY created_at DESC").all();return reply({tasks:r.results});}
+ if(request.method!=='POST')return reply({error:'Método inválido'},405);
+ if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origem não autorizada'},403);
+ const b=await request.json();const clean=(v,n)=>typeof v==='string'&&v.trim().length<=n?v.trim():'';const now=new Date().toISOString();
+ if(b.action==='create'){
+ const sku=clean(b.sku,100),origin=clean(b.origin,100),destination=clean(b.destination,100),lot=clean(b.lot,100),manufacture=clean(b.manufacture,10),available=Number(b.available);
+ if(!sku||!origin||!Number.isFinite(available)||available<=0)return reply({error:'Dados da tarefa inválidos.'},400);
+ const r=await db.prepare("INSERT OR IGNORE INTO tasks (id,sku,origin,destination,lot,manufacture,available,status,created_at) VALUES (?,?,?,?,?,?,?,'Pendente',?)").bind(crypto.randomUUID(),sku,origin,destination,lot,manufacture,available,now).run();if(!r.meta.changes)return reply({error:'Já existe tarefa aberta para este SKU.'},409);
+ }else if(b.action==='release'){
+ const id=clean(b.id,50),name=clean(b.name,120);if(!id||!name)return reply({error:'Informe o nome.'},400);const r=await db.prepare("UPDATE tasks SET status='Pendente',conferente=NULL,started_at=NULL WHERE id=? AND status='Em andamento' AND conferente=?").bind(id,name).run();if(!r.meta.changes)return reply({error:'Tarefa indisponível ou nome diferente.'},409);
+ }else if(b.action==='start'||b.action==='finish'){
+ const id=clean(b.id,50),name=clean(b.name,120),address=clean(b.address,100);if(!id||!name||(b.action==='finish'&&!address))return reply({error:'Preencha os campos obrigatórios.'},400);
+ const r=b.action==='start'?await db.prepare("UPDATE tasks SET status='Em andamento',conferente=?,started_at=? WHERE id=? AND status='Pendente'").bind(name,now,id).run():await db.prepare("UPDATE tasks SET status='Concluída',completed_address=?,completed_at=? WHERE id=? AND status='Em andamento' AND conferente=?").bind(address,now,id,name).run();if(!r.meta.changes)return reply({error:'Tarefa indisponível ou nome diferente do conferente que assumiu.'},409);
+ }else return reply({error:'Ação inválida'},400);
+ return reply({ok:true});
+ }catch(e){return reply({error:'Não foi possível acessar as tarefas. Verifique o banco D1.'},500)}
+}
