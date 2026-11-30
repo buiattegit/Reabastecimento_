@@ -278,25 +278,42 @@ export default {
   }
 };
 
+// Tarefas: arquivo JSON em repositorio privado, com controle otimista por SHA.
 async function taskRoute(request,env){
  if(!editorAuthorized(request,env))return reply({error:'Rede não autorizada para tarefas.'},403);
- if(!env.TASKS_DB)return reply({error:'Banco TASKS_DB não configurado.'},503);
- const db=env.TASKS_DB;
+ if(!env.GITHUB_TOKEN || !env.TASKS_REPO)return reply({error:'Configure o repositório privado de tarefas e o token.'},503);
+ const repo=String(env.TASKS_REPO); if(!/^[A-Za-z0-9_.-]+$/.test(repo))return reply({error:'Repositório inválido.'},503);
+ const base=`https://api.github.com/repos/${OWNER}/${repo}`;
+ const headers=githubHeaders(env), path=base+'/contents/tarefas_reabastecimento.json';
  try{
- if(request.method==='GET'){const r=await db.prepare("SELECT * FROM tasks WHERE status != 'Concluída' OR datetime(completed_at) >= datetime('now','-15 days') ORDER BY created_at DESC").all();return reply({tasks:r.results});}
+ const check=await fetch(base,{headers}); if(!check.ok || !(await check.json()).private)return reply({error:'Repositório de tarefas deve ser privado e acessível pelo token.'},503);
+ async function load(){const r=await fetch(path+'?ref=main',{headers,cache:'no-store'});if(r.status===404)return {tasks:[],sha:null};if(!r.ok)throw Error('GitHub leitura HTTP '+r.status);const f=await r.json();const tasks=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));if(!Array.isArray(tasks))throw Error('Arquivo de tarefas inválido');return {tasks,sha:f.sha};}
+ const cutoff=Date.now()-15*86400000;
+ const recent=tasks=>tasks.filter(t=>t.status!=='Concluída'||Date.parse(t.completed_at)>=cutoff);
+ if(request.method==='GET'){const {tasks}=await load();return reply({tasks:recent(tasks).sort((a,b)=>b.created_at.localeCompare(a.created_at))});}
  if(request.method!=='POST')return reply({error:'Método inválido'},405);
  if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origem não autorizada'},403);
- const b=await request.json();const clean=(v,n)=>typeof v==='string'&&v.trim().length<=n?v.trim():'';const now=new Date().toISOString();
+ const raw=await request.text();if(raw.length>12000)return reply({error:'Requisição muito grande'},413);
+ let b;try{b=JSON.parse(raw)}catch{return reply({error:'JSON inválido'},400)}
+ if(!b||typeof b!=='object')return reply({error:'Dados inválidos'},400);
+ const clean=(v,n)=>typeof v==='string'&&v.trim().length<=n?v.trim():'';const now=new Date().toISOString();
+ for(let attempt=0;attempt<4;attempt++){
+ const {tasks:stored,sha}=await load();const tasks=recent(stored);
  if(b.action==='create'){
- const sku=clean(b.sku,100),origin=clean(b.origin,100),destination=clean(b.destination,100),lot=clean(b.lot,100),manufacture=clean(b.manufacture,10),available=Number(b.available);
+ const sku=clean(b.sku,100).toUpperCase(),origin=clean(b.origin,100),destination=clean(b.destination,100),lot=clean(b.lot,100),manufacture=clean(b.manufacture,10),available=Number(b.available);
  if(!sku||!origin||!Number.isFinite(available)||available<=0)return reply({error:'Dados da tarefa inválidos.'},400);
- const r=await db.prepare("INSERT OR IGNORE INTO tasks (id,sku,origin,destination,lot,manufacture,available,status,created_at) VALUES (?,?,?,?,?,?,?,'Pendente',?)").bind(crypto.randomUUID(),sku,origin,destination,lot,manufacture,available,now).run();if(!r.meta.changes)return reply({error:'Já existe tarefa aberta para este SKU.'},409);
- }else if(b.action==='release'){
- const id=clean(b.id,50),name=clean(b.name,120);if(!id||!name)return reply({error:'Informe o nome.'},400);const r=await db.prepare("UPDATE tasks SET status='Pendente',conferente=NULL,started_at=NULL WHERE id=? AND status='Em andamento' AND conferente=?").bind(id,name).run();if(!r.meta.changes)return reply({error:'Tarefa indisponível ou nome diferente.'},409);
- }else if(b.action==='start'||b.action==='finish'){
+ if(tasks.some(t=>t.sku===sku&&t.status!=='Concluída'))return reply({error:'Já existe tarefa aberta para este SKU.'},409);
+ tasks.push({id:crypto.randomUUID(),sku,origin,destination,lot,manufacture,available,status:'Pendente',created_at:now});
+ }else if(['start','finish','release'].includes(b.action)){
  const id=clean(b.id,50),name=clean(b.name,120),address=clean(b.address,100);if(!id||!name||(b.action==='finish'&&!address))return reply({error:'Preencha os campos obrigatórios.'},400);
- const r=b.action==='start'?await db.prepare("UPDATE tasks SET status='Em andamento',conferente=?,started_at=? WHERE id=? AND status='Pendente'").bind(name,now,id).run():await db.prepare("UPDATE tasks SET status='Concluída',completed_address=?,completed_at=? WHERE id=? AND status='Em andamento' AND conferente=?").bind(address,now,id,name).run();if(!r.meta.changes)return reply({error:'Tarefa indisponível ou nome diferente do conferente que assumiu.'},409);
+ const t=tasks.find(t=>t.id===id);if(!t||(b.action==='start'?t.status!=='Pendente':t.status!=='Em andamento'||t.conferente!==name))return reply({error:'Tarefa indisponível ou nome diferente do conferente que assumiu.'},409);
+ if(b.action==='start')Object.assign(t,{status:'Em andamento',conferente:name,started_at:now});
+ if(b.action==='finish')Object.assign(t,{status:'Concluída',completed_address:address,completed_at:now});
+ if(b.action==='release')Object.assign(t,{status:'Pendente',conferente:null,started_at:null});
  }else return reply({error:'Ação inválida'},400);
- return reply({ok:true});
- }catch(e){return reply({error:'Não foi possível acessar as tarefas. Verifique o banco D1.'},500)}
+ const r=await fetch(path,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({message:'Atualiza tarefas de reabastecimento',content:base64Utf8(JSON.stringify(tasks,null,2)+'\n'),branch:'main',...(sha?{sha}:{})})});
+ if(r.ok)return reply({ok:true});if(r.status!==409&&r.status!==422)throw Error('GitHub gravação HTTP '+r.status);
+ }
+ return reply({error:'Conflito de atualização. Atualize as tarefas e tente novamente.'},409);
+ }catch(e){return reply({error:e.message||'Falha ao acessar tarefas.'},502)}
 }

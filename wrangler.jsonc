@@ -7,13 +7,7 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "ALLOWED_EDITOR_IPS": "177.10.46.65"
-  },
-  "d1_databases": [
-    {
-      "binding": "TASKS_DB",
-      "database_name": "reabastecimento-tarefas",
-      "database_id": "SUBSTITUIR_PELO_ID_D1"
-    }
-  ]
+    "ALLOWED_EDITOR_IPS": "162.120.186.85,177.10.46.65",
+    "TASKS_REPO": "reabastecimento-tarefas"
+  }
 }
