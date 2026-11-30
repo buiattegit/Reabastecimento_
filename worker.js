@@ -278,15 +278,14 @@ export default {
   }
 };
 
-// Tarefas: arquivo JSON em repositorio privado, com controle otimista por SHA.
+// Tarefas: arquivo JSON no repositorio atual, com controle otimista por SHA.
 async function taskRoute(request,env){
  if(!editorAuthorized(request,env))return reply({error:'Rede não autorizada para tarefas.'},403);
- if(!env.GITHUB_TOKEN || !env.TASKS_REPO)return reply({error:'Configure o repositório privado de tarefas e o token.'},503);
- const repo=String(env.TASKS_REPO); if(!/^[A-Za-z0-9_.-]+$/.test(repo))return reply({error:'Repositório inválido.'},503);
+ if(!env.GITHUB_TOKEN)return reply({error:'Configure o token do GitHub.'},503);
+ const repo=REPO;
  const base=`https://api.github.com/repos/${OWNER}/${repo}`;
  const headers=githubHeaders(env), path=base+'/contents/tarefas_reabastecimento.json';
  try{
- const check=await fetch(base,{headers}); if(!check.ok || !(await check.json()).private)return reply({error:'Repositório de tarefas deve ser privado e acessível pelo token.'},503);
  async function load(){const r=await fetch(path+'?ref=main',{headers,cache:'no-store'});if(r.status===404)return {tasks:[],sha:null};if(!r.ok)throw Error('GitHub leitura HTTP '+r.status);const f=await r.json();const tasks=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));if(!Array.isArray(tasks))throw Error('Arquivo de tarefas inválido');return {tasks,sha:f.sha};}
  const cutoff=Date.now()-15*86400000;
  const recent=tasks=>tasks.filter(t=>t.status!=='Concluída'||Date.parse(t.completed_at)>=cutoff);

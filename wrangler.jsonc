@@ -7,7 +7,6 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "ALLOWED_EDITOR_IPS": "162.120.186.85,177.10.46.65",
-    "TASKS_REPO": "reabastecimento-tarefas"
+    "ALLOWED_EDITOR_IPS": "162.120.186.85,177.10.46.65"
   }
 }
