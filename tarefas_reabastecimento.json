@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "id": "7f25dd0a-c1da-4676-a584-c82a71ca969a",
+    "sku": "MRAS22",
+    "origin": "R16-086-03-1",
+    "destination": "R18073011",
+    "lot": "3397630",
+    "manufacture": "2026-04-10",
+    "available": 1,
+    "status": "Pendente",
+    "created_at": "2026-11-30T19:03:05.733Z"
+  }
+]
