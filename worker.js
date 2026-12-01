@@ -288,8 +288,9 @@ async function taskRoute(request,env){
  const headers=githubHeaders(env), path=base+'/contents/tarefas_reabastecimento.json';
  try{
  async function load(){const r=await fetch(path+'?ref=main',{headers,cache:'no-store'});if(r.status===404)return {tasks:[],sha:null};if(!r.ok)throw Error('GitHub leitura HTTP '+r.status);const f=await r.json();const tasks=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));if(!Array.isArray(tasks))throw Error('Arquivo de tarefas inválido');return {tasks,sha:f.sha};}
+ const properName=v=>String(v||'').trim().toLocaleLowerCase('pt-BR').split(/\s+/).map((s,i)=>i&&['de','da','do','das','dos','e'].includes(s)?s:s.charAt(0).toLocaleUpperCase('pt-BR')+s.slice(1)).join(' ');
  const cutoff=Date.now()-15*86400000;
- const recent=tasks=>tasks.filter(t=>t.status!=='Concluída'||Date.parse(t.completed_at)>=cutoff);
+ const recent=tasks=>tasks.map(t=>({...t,conferente:t.conferente?properName(t.conferente):null})).filter(t=>t.status!=='Confirmado'||Date.parse(t.confirmed_at)>=cutoff);
  if(request.method==='GET'){const {tasks}=await load();return reply({tasks:recent(tasks).sort((a,b)=>b.created_at.localeCompare(a.created_at))});}
  if(request.method!=='POST')return reply({error:'Método inválido'},405);
  if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origem não autorizada'},403);
@@ -302,14 +303,15 @@ async function taskRoute(request,env){
  if(b.action==='create'){
  const sku=clean(b.sku,100).toUpperCase(),origin=clean(b.origin,100),destination=clean(b.destination,100),lot=clean(b.lot,100),manufacture=clean(b.manufacture,10),available=Number(b.available);
  if(!sku||!origin||!Number.isFinite(available)||available<=0)return reply({error:'Dados da tarefa inválidos.'},400);
- if(tasks.some(t=>t.sku===sku&&t.status!=='Concluída'))return reply({error:'Já existe tarefa aberta para este SKU.'},409);
- tasks.push({id:crypto.randomUUID(),sku,origin,destination,lot,manufacture,available,status:'Pendente',created_at:now});
- }else if(['start','finish','release'].includes(b.action)){
- const id=clean(b.id,50),name=clean(b.name,120),address=clean(b.address,100);if(!id||!name||(b.action==='finish'&&!address))return reply({error:'Preencha os campos obrigatórios.'},400);
- const t=tasks.find(t=>t.id===id);if(!t||(b.action==='start'?t.status!=='Pendente':t.status!=='Em andamento'||t.conferente!==name))return reply({error:'Tarefa indisponível ou nome diferente do conferente que assumiu.'},409);
- if(b.action==='start')Object.assign(t,{status:'Em andamento',conferente:name,started_at:now});
- if(b.action==='finish')Object.assign(t,{status:'Concluída',completed_address:address,completed_at:now});
- if(b.action==='release')Object.assign(t,{status:'Pendente',conferente:null,started_at:null});
+ if(tasks.some(t=>t.sku===sku&&t.status!=='Confirmado'))return reply({error:'Já existe tarefa aberta para este SKU.'},409);
+ tasks.push({id:crypto.randomUUID(),sku,origin,destination,lot,manufacture,available,sector:clean(b.sector,150),analista:properName(clean(b.name,120)),status:'Pendente',created_at:now});
+ }else if(['start','finish','release','confirm'].includes(b.action)){
+ const id=clean(b.id,50),name=properName(clean(b.name,120)),address=clean(b.address,100);if(!id||!name||(b.action==='finish'&&!address))return reply({error:'Preencha os campos obrigatórios.'},400);
+ const t=tasks.find(t=>t.id===id);if(!t||(b.action==='confirm'?t.status!=='Concluída':b.action==='start'?t.status!=='Pendente':t.status!=='Em andamento'||t.conferente!==name))return reply({error:'Tarefa indisponível ou nome diferente do conferente que assumiu.'},409);
+ if(b.action==='start'){if(!['T1','T2','T3'].includes(b.turno))return reply({error:'Informe o turno.'},400);Object.assign(t,{status:'Em andamento',conferente:name,turno:b.turno,started_at:now});}
+ if(b.action==='finish'){const quantity=Number(b.quantity);if(!Number.isSafeInteger(quantity)||quantity<1)return reply({error:'Informe a quantidade movimentada.'},400);Object.assign(t,{status:'Concluída',completed_address:address,completed_at:now,quantity});}
+ if(b.action==='confirm')Object.assign(t,{status:'Confirmado',confirmed_at:now,confirmed_by:name});
+ if(b.action==='release')Object.assign(t,{status:'Pendente',conferente:null,turno:null,started_at:null});
  }else return reply({error:'Ação inválida'},400);
  const r=await fetch(path,{method:'PUT',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({message:'Atualiza tarefas de reabastecimento',content:base64Utf8(JSON.stringify(tasks,null,2)+'\n'),branch:'main',...(sha?{sha}:{})})});
  if(r.ok)return reply({ok:true});if(r.status!==409&&r.status!==422)throw Error('GitHub gravação HTTP '+r.status);
