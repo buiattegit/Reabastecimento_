@@ -223,6 +223,22 @@ let iq09Rows=[], bttManualRows=[];
 $('importBack').onclick=()=>{taskScreen('analyst');view('')};
 $('stockManual').onclick=()=>$('upload').click();
 async function readImport(file){if(!file)throw Error('Selecione um arquivo');if(file.size>50*1024*1024)throw Error('Limite de 50 MB');let rows;if(/\.csv$/i.test(file.name)){let bytes=await file.arrayBuffer();let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{t=new TextDecoder('windows-1252').decode(bytes)}rows=parseSkuCSV(t)}else{const x=await loadSheetJS();const w=x.read(await file.arrayBuffer(),{type:'array'});rows=x.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{header:1,raw:false,defval:''})}if(rows.length<2)throw Error('Arquivo sem registros');const head=rows.shift().map(normalHeader);return {head,rows:rows.filter(r=>r.some(v=>String(v??'').trim())).map(r=>Object.fromEntries(head.map((k,i)=>[k,String(r[i]??'')])))}}
-$('iq09File').onchange=async e=>{try{const x=await readImport(e.target.files[0]);if(!x.head.some(k=>['UII','SERIAL','NUMERODESERIE','NUMEROSERIE','NROSERIE'].includes(k))||!x.head.includes('MATERIAL'))throw Error('Colunas de serial/UII e Material não encontradas');iq09Rows=x.rows;$('iq09Info').textContent=iq09Rows.length+' registros · '+new Date().toLocaleString('pt-BR')+' · nesta aba'}catch(err){$('iq09Info').textContent='Erro: '+err.message}};
+async function readIQ09(file){
+ if(!file)throw Error('Selecione um arquivo');
+ if(!/\.csv$/i.test(file.name))return readImport(file);
+ if(file.size>50*1024*1024)throw Error('Limite de 50 MB');
+ const bytes=await file.arrayBuffer();let t;
+ try{t=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{t=new TextDecoder('windows-1252').decode(bytes)}
+ t=t.replace(/^\uFEFF/,'');
+ const lines=t.split(/\r\n|\n|\r/);const first=lines.find(l=>l.trim())||'';
+ if(!first.includes('#'))return readImport(file);
+ const rows=[];let row=[],cell='',quoted=false;
+ for(let i=0;i<t.length;i++){const c=t[i];if(c==='"'){if(quoted&&t[i+1]==='"'){cell+='"';i++}else quoted=!quoted}else if(c==='#'&&!quoted){row.push(cell);cell=''}else if((c==='\r'||c==='\n')&&!quoted){if(c==='\r'&&t[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v.trim()))rows.push(row);row=[];cell=''}else cell+=c}
+ if(cell||row.length){row.push(cell);rows.push(row)}
+ if(rows.length<2)throw Error('Arquivo sem registros');
+ const head=rows.shift().map(normalHeader);
+ return {head,rows:rows.map(r=>Object.fromEntries(head.map((k,i)=>[k,String(r[i]??'')])))};
+}
+$('iq09File').onchange=async e=>{try{const x=await readIQ09(e.target.files[0]);if(!x.head.some(k=>['UII','SERIAL','NUMERODESERIE','NUMEROSERIE','NROSERIE'].includes(k))||!x.head.includes('MATERIAL'))throw Error('Colunas de serial/UII e Material não encontradas. Cabeçalhos detectados: '+x.head.join(' | '));iq09Rows=x.rows;$('iq09Info').textContent=iq09Rows.length+' registros · '+new Date().toLocaleString('pt-BR')+' · nesta aba'}catch(err){$('iq09Info').textContent='Erro: '+err.message}};
 $('bttManual').onchange=async e=>{try{const x=await readImport(e.target.files[0]);if(!x.head.includes('SERIAL')||!x.head.includes('PEDIDO'))throw Error('Colunas SERIAL e PEDIDO obrigatórias');bttManualRows=x.rows;$('bttManualInfo').textContent=bttManualRows.length+' registros · '+new Date().toLocaleString('pt-BR')+' · nesta aba'}catch(err){$('bttManualInfo').textContent='Erro: '+err.message}};
 </script></body></html>
