@@ -98,6 +98,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === '/api/alerts/deleted') return deletedAlertRoute(request, env);
     if (url.pathname === '/api/tasks') return taskRoute(request, env);
     if (url.pathname !== '/api/config') {
       return env.ASSETS.fetch(request);
@@ -315,4 +316,19 @@ async function taskRoute(request,env){
  }
  return reply({error:'Conflito de atualização. Atualize as tarefas e tente novamente.'},409);
  }catch(e){return reply({error:e.message||'Falha ao acessar tarefas.'},502)}
+}
+
+// Shared deletion markers; separate from Python-generated stock manifests.
+async function deletedAlertRoute(request, env) {
+  if (!env.GITHUB_TOKEN) return reply({error:'GITHUB_TOKEN não configurado'},503);
+  const path=`https://api.github.com/repos/${OWNER}/${REPO}/contents/alertas_excluidos.json`;
+  async function read(){const r=await fetch(`${path}?ref=${BRANCH}`,{headers:githubHeaders(env),cache:'no-store'});if(r.status===404)return {ids:[],sha:null};if(!r.ok)throw Error('GitHub HTTP '+r.status);const f=await r.json();const d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,'')),c=>c.charCodeAt(0))));if(!Array.isArray(d.ids))throw Error('Arquivo de exclusões inválido');return {ids:d.ids,sha:f.sha};}
+  try {
+    if(request.method==='GET'){const d=await read();return reply({ids:d.ids});}
+    if(request.method!=='POST')return reply({error:'Método não permitido'},405);
+    if(!editorAuthorized(request,env))return reply({error:'Rede não autorizada para excluir alertas'},403);
+    const body=await request.json();if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>1000||body.ids.some(id=>typeof id!=='string'||! /^[a-f0-9]{24}$/.test(id)))return reply({error:'IDs inválidos'},400);
+    for(let attempt=0;attempt<3;attempt++){const old=await read();const ids=[...new Set([...old.ids,...body.ids])];const payload={message:'Atualizar exclusões de alertas',branch:BRANCH,content:base64Utf8(JSON.stringify({ids}))};if(old.sha)payload.sha=old.sha;const r=await fetch(path,{method:'PUT',headers:{...githubHeaders(env),'Content-Type':'application/json'},body:JSON.stringify(payload)});if(r.ok)return reply({ids});if(r.status!==409&&r.status!==422)throw Error('GitHub gravação HTTP '+r.status);}
+    return reply({error:'Conflito de atualização; tente novamente'},409);
+  }catch(e){return reply({error:e.message},502);}
 }
